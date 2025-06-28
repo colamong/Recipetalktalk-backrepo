@@ -6,7 +6,9 @@ recipe_chatbot_api/
 └── requirements.txt     # 의존성 목록
 
 # 실행 방법
+```
 conda create -n my_python_project python=3.11.13
 conda activate my_python_project
 pip install -r requirements.txt
 uvicorn main:app --reload
+```
