@@ -3,9 +3,30 @@ from pydantic import BaseModel
 from rag_chain import init_rag_chain, get_answer
 import json
 from typing import Optional
+## 코드 추가 ##
+from fastapi.middleware.cors import CORSMiddleware # CORS 미들웨어 임포트
+##
 
 # FastAPI 앱 초기화
 app = FastAPI(title="Recipe Chatbot API")
+
+# CORS 설정
+# !!! 중요: 여기에 'http://localhost:1234'를 추가해야 합니다. !!!
+origins = [
+    "http://localhost",
+    "http://localhost:8080", 
+    "http://localhost:5173", # Vue CLI 또는 Vite의 또 다른 일반적인 개발 서버 포트
+    "http://localhost:1234", # 현재 프론트엔드가 실행되고 있는 포트
+    # 프로덕션 환경에서는 실제 프론트엔드 도메인을 여기에 추가해야 합니다.
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"], # 모든 HTTP 메서드 (GET, POST 등) 허용
+    allow_headers=["*"], # 모든 헤더 허용
+)
 
 # 요청 데이터 모델
 class QuestionRequest(BaseModel):
