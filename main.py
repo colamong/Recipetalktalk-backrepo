@@ -1,11 +1,22 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from rag_chain import init_rag_chain, get_answer
-import json
+import json, logging, time
 from typing import Optional
-## 코드 추가 ##
 from fastapi.middleware.cors import CORSMiddleware # CORS 미들웨어 임포트
-##
+
+
+#로깅 설정
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s",
+    handlers=[
+        logging.FileHandler("response_times.log"),  # 로그 파일로 저장
+        logging.StreamHandler()  # 콘솔 출력
+    ]
+)
+logger = logging.getLogger(__name__)
+
 
 # FastAPI 앱 초기화
 app = FastAPI(title="Recipe Chatbot API")
@@ -48,14 +59,24 @@ async def read_root():
 @app.post("/ask")
 async def ask_question(request: QuestionRequest):
     try:
+        # 요청 시작 시간
+        start_time = time.time()
+        
         # RAG 체인 호출
-        response_str = get_answer(rag_chain, ensemble_retriever, request.question)
+        response_str = await get_answer(rag_chain, ensemble_retriever, request.question)
         
         # JSON 파싱
         try:
             response_dict = json.loads(response_str)
         except json.JSONDecodeError:
             raise HTTPException(status_code=500, detail="Invalid JSON response from RAG chain")
+        
+        # 응답 시간 계산
+        response_time = time.time() - start_time
+        logger.info(f"Question: {request.question}, Response time: {response_time:.2f} seconds")
+
+        # 응답에 시간 추가
+        response_dict["response_time"] = f"{response_time:.2f} seconds"
 
         return response_dict
     

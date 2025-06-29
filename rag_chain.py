@@ -11,6 +11,7 @@ from langchain_core.documents import Document
 from pinecone import Pinecone
 import torch
 from dotenv import load_dotenv
+import pickle, asyncio
 
 load_dotenv()
 
@@ -38,25 +39,30 @@ def init_rag_chain():
         search_type="mmr",
         search_kwargs={"k": 3}
     )
-
-    # Sparse Retriever (BM25)
-    index = pc.Index("recipe-index")
-    index_dim = index.describe_index_stats()['dimension']
-    fetch_response = index.query(vector=[0] * index_dim, top_k=10000, include_metadata=True)
-    documents = fetch_response['matches']
     
-    langchain_documents = [
-        Document(
-            page_content=doc.get('metadata', {}).get('text', ''),
-            metadata=doc.get('metadata', {})
-        )
-        for doc in documents
-    ]
-    
-    bm25_retriever = BM25Retriever.from_documents(
-        documents=langchain_documents,
-        k=3
-    )
+    # BM25Retriever 캐싱
+    cache_file = "bm25_cache.pkl"
+    if os.path.exists(cache_file):
+        with open(cache_file, "rb") as f:
+            bm25_retriever = pickle.load(f)
+        print("BM25Retriever loaded from cache")
+    else:
+        index = pc.Index("recipe-index")
+        index_dim = index.describe_index_stats()['dimension']
+        fetch_response = index.query(vector=[0] * index_dim, top_k=2000, include_metadata=True)  # top_k 축소
+        documents = fetch_response['matches']
+        langchain_documents = [
+            Document(
+                page_content=doc.get('metadata', {}).get('text', ''),
+                metadata=doc.get('metadata', {})
+            )
+            for doc in documents
+        ]
+        bm25_retriever = BM25Retriever.from_documents(documents=langchain_documents, k=3)
+        with open(cache_file, "wb") as f:
+            pickle.dump(bm25_retriever, f)
+        print("BM25Retriever cached")
+        
 
     # Ensemble Retriever
     ensemble_retriever = EnsembleRetriever(
@@ -308,9 +314,9 @@ def init_rag_chain():
     
     return chain, ensemble_retriever
 
-def get_answer(chain, retriever, query):
-    # 검색기 호출
-    result_docs = retriever.invoke(query)
-    # 체인 호출
-    response = chain.invoke({"context": result_docs, "question": query})
+async def get_answer(chain, retriever, query):
+    # 비동기 검색
+    result_docs = await retriever.ainvoke(query) 
+    # 비동기 LLM 호출
+    response =  await chain.ainvoke({"context": result_docs, "question": query})
     return response
