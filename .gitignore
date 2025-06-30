@@ -1,2 +1,4 @@
 .env
 __pycache__
+**/*.log
+evaluation/ragas_score.csv
