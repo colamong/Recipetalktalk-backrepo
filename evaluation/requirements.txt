@@ -1,0 +1,11 @@
+langchain==0.3.26
+langchain-community==0.3.26
+langchain-core==0.3.66
+langchain-pinecone==0.2.8
+langchain-upstage==0.6.0
+pinecone-client==6.0.0
+python-dotenv==1.0.1
+numpy==1.26.4
+certifi==2025.6.15
+pandas==2.3.0
+ragas==0.2.15
