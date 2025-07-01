@@ -4,6 +4,7 @@ from rag_chain import init_rag_chain, get_answer
 import json, logging, time
 from typing import Optional
 from fastapi.middleware.cors import CORSMiddleware # CORS 미들웨어 임포트
+import traceback
 
 
 #로깅 설정
@@ -66,10 +67,12 @@ async def ask_question(request: QuestionRequest):
         response_str = await get_answer(rag_chain, ensemble_retriever, request.question)
         
         # JSON 파싱
-        try:
-            response_dict = json.loads(response_str)
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=500, detail="Invalid JSON response from RAG chain")
+        # try:
+        logger.info(response_str)
+        logger.info("==============================")
+        response_dict = json.loads(response_str)
+        # except json.JSONDecodeError:
+        #     raise HTTPException(status_code=500, detail="Invalid JSON response from RAG chain")
         
         # 응답 시간 계산
         response_time = time.time() - start_time
@@ -81,6 +84,7 @@ async def ask_question(request: QuestionRequest):
         return response_dict
     
     except Exception as e:
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Error processing question: {str(e)}")
 
 # 서버 실행
