@@ -1,11 +1,23 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from rag_chain import init_rag_chain, get_answer
-import json
+import json, logging, time
 from typing import Optional
-## 코드 추가 ##
 from fastapi.middleware.cors import CORSMiddleware # CORS 미들웨어 임포트
-##
+import traceback
+
+
+#로깅 설정
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(message)s",
+    handlers=[
+        logging.FileHandler("response_times.log"),  # 로그 파일로 저장
+        logging.StreamHandler()  # 콘솔 출력
+    ]
+)
+logger = logging.getLogger(__name__)
+
 
 # FastAPI 앱 초기화
 app = FastAPI(title="Recipe Chatbot API")
@@ -35,7 +47,7 @@ class QuestionRequest(BaseModel):
 
 # RAG 체인 및 검색기 초기화 (앱 시작 시 한 번만)
 try:
-    rag_chain, ensemble_retriever = init_rag_chain()
+    rag_chain, dense_retriever = init_rag_chain()
 except Exception as e:
     raise Exception(f"Failed to initialize RAG chain: {str(e)}")
 
@@ -48,18 +60,26 @@ async def read_root():
 @app.post("/ask")
 async def ask_question(request: QuestionRequest):
     try:
-        # RAG 체인 호출
-        response_str = get_answer(rag_chain, ensemble_retriever, request.question)
+        # 요청 시작 시간
+        start_time = time.time()
         
-        # JSON 파싱
-        try:
-            response_dict = json.loads(response_str)
-        except json.JSONDecodeError:
-            raise HTTPException(status_code=500, detail="Invalid JSON response from RAG chain")
+        # RAG 체인 호출
+        response_dict = get_answer(rag_chain, dense_retriever, request.question)
+        print('response_dict from chain:', response_dict)
+        ## 코드 수정 : JSON 파싱 과정이 더 이상 필요 없음 ##
+
+        
+        # 응답 시간 계산
+        response_time = time.time() - start_time
+        logger.info(f"Question: {request.question}, Response time: {response_time:.2f} seconds")
+
+        # 응답에 시간 추가
+        response_dict["response_time"] = f"{response_time:.2f} seconds"
 
         return response_dict
     
     except Exception as e:
+        traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Error processing question: {str(e)}")
 
 # 서버 실행
