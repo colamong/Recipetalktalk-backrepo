@@ -81,12 +81,12 @@ def main():
     
     # 데이터를 배치로 분할
     total_questions = len(df)
-    df_limited = df
-    # if total_questions > 5:  # 기존 제한 유지
-    #     total_questions = 5
-    #     df_limited = df.head(5)
-    # else:
-    #     df_limited = df
+    # df_limited = df
+    if total_questions > 100:  # 기존 제한 유지
+        total_questions = 100
+        df_limited = df.head(100)
+    else:
+        df_limited = df
     
     batches = []
     for i in range(0, total_questions, BATCH_SIZE):
