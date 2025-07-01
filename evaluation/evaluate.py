@@ -280,23 +280,26 @@ def process_batch_with_retry(batch, rag_chain, retriever, batch_idx):
                 contexts = [doc.page_content for doc in retrieved_docs]
                 
                 # RAG 체인 호출
-                generated_answer_str = rag_chain.invoke({
+                generated_answer_dict = rag_chain.invoke({
                     "context": retrieved_docs,
                     "question": question
                 })
                 
-                # JSON 파싱
+                # JSON 파싱 - rag_chain now returns a dict directly, not a JSON string
                 try:
-                    answer_json = json.loads(generated_answer_str)
-                    if 'content' in answer_json and 'text' in answer_json['content']:
-                         answer_text = answer_json['content']['text']
-                    elif 'content' in answer_json and 'steps' in answer_json['content']:
-                         answer_text = " ".join([step['text'] for step in answer_json['content']['steps']])
+                    if isinstance(generated_answer_dict, dict):
+                        if 'content' in generated_answer_dict and 'text' in generated_answer_dict['content']:
+                             answer_text = generated_answer_dict['content']['text']
+                        elif 'content' in generated_answer_dict and 'steps' in generated_answer_dict['content']:
+                             answer_text = " ".join([step['text'] for step in generated_answer_dict['content']['steps']])
+                        else:
+                             answer_text = "답변을 추출할 수 없습니다."
                     else:
-                         answer_text = "답변을 추출할 수 없습니다."
-                except (json.JSONDecodeError, KeyError) as e:
-                    logger.debug(f"JSON 파싱 오류: {e}, 원본 답변: {generated_answer_str}")
-                    answer_text = generated_answer_str
+                        # Fallback for unexpected format
+                        answer_text = str(generated_answer_dict)
+                except (KeyError, TypeError) as e:
+                    logger.debug(f"답변 추출 오류: {e}, 원본 답변: {generated_answer_dict}")
+                    answer_text = str(generated_answer_dict)
 
                 batch_results.append({
                     "question": question,
