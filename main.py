@@ -30,6 +30,7 @@ origins = [
     "http://localhost:5173", # Vue CLI 또는 Vite의 또 다른 일반적인 개발 서버 포트
     "http://localhost:1234", # 현재 프론트엔드가 실행되고 있는 포트
     # 프로덕션 환경에서는 실제 프론트엔드 도메인을 여기에 추가해야 합니다.
+    "https://front-repo-three.vercel.app/"
 ]
 
 app.add_middleware(
