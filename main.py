@@ -47,7 +47,7 @@ class QuestionRequest(BaseModel):
 
 # RAG 체인 및 검색기 초기화 (앱 시작 시 한 번만)
 try:
-    rag_chain, ensemble_retriever = init_rag_chain()
+    rag_chain, dense_retriever = init_rag_chain()
 except Exception as e:
     raise Exception(f"Failed to initialize RAG chain: {str(e)}")
 
@@ -64,15 +64,10 @@ async def ask_question(request: QuestionRequest):
         start_time = time.time()
         
         # RAG 체인 호출
-        response_str = await get_answer(rag_chain, ensemble_retriever, request.question)
-        
-        # JSON 파싱
-        # try:
-        logger.info(response_str)
-        logger.info("==============================")
-        response_dict = json.loads(response_str)
-        # except json.JSONDecodeError:
-        #     raise HTTPException(status_code=500, detail="Invalid JSON response from RAG chain")
+        response_dict = get_answer(rag_chain, dense_retriever, request.question)
+        print('response_dict from chain:', response_dict)
+        ## 코드 수정 : JSON 파싱 과정이 더 이상 필요 없음 ##
+
         
         # 응답 시간 계산
         response_time = time.time() - start_time

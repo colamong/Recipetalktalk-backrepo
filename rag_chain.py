@@ -12,6 +12,7 @@ from pinecone import Pinecone
 import torch
 from dotenv import load_dotenv
 import pickle, asyncio
+from langchain_core.output_parsers import JsonOutputParser 
 
 load_dotenv()
 
@@ -39,40 +40,9 @@ def init_rag_chain():
         search_type="mmr",
         search_kwargs={"k": 3}
     )
-    
-    # BM25Retriever 캐싱
-    cache_file = "bm25_cache.pkl"
-    if os.path.exists(cache_file):
-        with open(cache_file, "rb") as f:
-            bm25_retriever = pickle.load(f)
-        print("BM25Retriever loaded from cache")
-    else:
-        index = pc.Index("recipe-index")
-        index_dim = index.describe_index_stats()['dimension']
-        fetch_response = index.query(vector=[0] * index_dim, top_k=2000, include_metadata=True)  # top_k 축소
-        documents = fetch_response['matches']
-        langchain_documents = [
-            Document(
-                page_content=doc.get('metadata', {}).get('text', ''),
-                metadata=doc.get('metadata', {})
-            )
-            for doc in documents
-        ]
-        bm25_retriever = BM25Retriever.from_documents(documents=langchain_documents, k=3)
-        with open(cache_file, "wb") as f:
-            pickle.dump(bm25_retriever, f)
-        print("BM25Retriever cached")
-        
-
-    # Ensemble Retriever
-    ensemble_retriever = EnsembleRetriever(
-        retrievers=[dense_retriever, bm25_retriever],
-        weights=[0.5, 0.5]
-        # weights=[0.8, 0.2]
-    )
 
     # LLM (Upstage solar-pro)
-    llm = ChatUpstage(api_key=os.getenv("UPSTAGE_API_KEY"), model_name="solar-mini")
+    llm = ChatUpstage(api_key=os.getenv("UPSTAGE_API_KEY"), model_name="solar-pro")
 
     # 시스템 프롬프트 
     prompt = ChatPromptTemplate.from_messages([
@@ -262,15 +232,28 @@ def init_rag_chain():
             """),
         ("human", "{question}"),
     ])
+    parser = JsonOutputParser()
     
     # 체인 구성
-    chain = prompt | llm | StrOutputParser()
+    chain = prompt | llm | parser
     
-    return chain, ensemble_retriever
+    return chain, dense_retriever
 
-async def get_answer(chain, retriever, query):
-    # 비동기 검색
-    result_docs = await retriever.ainvoke(query) 
-    # 비동기 LLM 호출
-    response =  await chain.ainvoke({"context": result_docs, "question": query})
+def get_answer(chain, retriever, query):
+    print(f"--- 1. 검색기(Retriever)에 들어가는 질문: {query} ---") # 추가
+
+    # 검색기 호출
+    result_docs = retriever.invoke(query)
+
+    print("--- 2. 검색기(Retriever)가 반환한 결과 ---") # 추가
+    print(result_docs) # 추가
+    print("----------------------------------------") # 추가
+
+    # 체인 호출
+    response = chain.invoke({"context": result_docs, "question": query})
+
+    print(f"--- 3. LLM이 최종 생성한 답변 ---") # 추가
+    print(response) # 추가
+    print("-------------------------------") # 추가
+    
     return response
