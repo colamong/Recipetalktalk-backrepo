@@ -46,10 +46,8 @@ class QuestionRequest(BaseModel):
 
 
 # RAG 체인 및 검색기 초기화 (앱 시작 시 한 번만)
-try:
-    rag_chain, dense_retriever = init_rag_chain()
-except Exception as e:
-    raise Exception(f"Failed to initialize RAG chain: {str(e)}")
+rag_chain = None
+dense_retriever = None
 
 # 루트 엔드포인트
 @app.get("/")
@@ -59,7 +57,14 @@ async def read_root():
 # 질문 처리 엔드포인트
 @app.post("/ask")
 async def ask_question(request: QuestionRequest):
+    global rag_chain, dense_retriever
     try:
+        # Lazy-load
+        if rag_chain is None or dense_retriever is None:
+            logger.info("Lazy-loading RAG chain...")
+            rag_chain, dense_retriever = init_rag_chain()
+            logger.info("RAG chain initialized in /ask.")
+
         # 요청 시작 시간
         start_time = time.time()
         
