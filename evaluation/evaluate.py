@@ -116,7 +116,7 @@ def main():
     # Ragas가 품질 평가에 사용할 LLM을 명시적으로 지정합니다.
     # 비용 효율적인 solar-1-mini-chat 모델을 사용하며, 레이트 리미트 대응 설정 추가
     ragas_llm = ChatUpstage(
-        model_name="solar-mini",
+        model_name="solar-pro",
         request_timeout=60,  # 타임아웃 증가
         max_retries=5,       # 재시도 횟수 증가
         temperature=0        # 일관성을 위해 0으로 설정
