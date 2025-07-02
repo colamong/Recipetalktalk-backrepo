@@ -275,7 +275,7 @@ async def get_answer(chain,dense_retriever, query):
     print("[INFO] LLM이 can_not_find or recipe_can_not_find 반환 → Firecrawl fallback 시작")
 
     # Firecrawl fallback
-    result_docs = await firecrawl_fallback(query)
+    result_docs = await duckduckgo_firecrawl_fallback(query)
     if not result_docs:
         return {
             "author": "bot",
