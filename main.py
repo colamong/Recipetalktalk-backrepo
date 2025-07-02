@@ -70,7 +70,7 @@ async def ask_question(request: QuestionRequest):
         start_time = time.time()
         
         # RAG 체인 호출
-        response_dict = get_answer(rag_chain, dense_retriever, request.question)
+        response_dict = await get_answer(rag_chain, dense_retriever, request.question)
         print('response_dict from chain:', response_dict)
         ## 코드 수정 : JSON 파싱 과정이 더 이상 필요 없음 ##
 
