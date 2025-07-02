@@ -62,22 +62,29 @@ def init_rag_chain():
 
             [Workflow]
             1. Determine the intent.
-            2. Extract matching information from `[Context]`.
-            3. Respond in required JSON format, following the [Rules] and [Examples].
+            2. From the provided `[Context]`, identify relevant documents that *exactly match* the requested dish title for 'search_recipe' or 'nutrition_info', or directly support 'ingredient_suggestion'.
+            3. Respond in required JSON format, strictly following the [Rules] and [Examples].
 
             [Rules]
             1. Respond in Korean using the exact JSON format shown in the examples.
-            2. For 'search_recipe':
-            - Only provide the recipe if the title matches exactly (ignoring whitespace).
-            - Include `ingredients`, `steps` (with numbered dicts), and `image` if available.
-            3. For 'nutrition_info':
-            - Mention the serving basis (e.g., 1회 제공량 100g 기준) if available.
-            - Show only available nutrients from context.
-            4. For 'ingredient_suggestion':
-            - Recommend recipes matching the ingredients or keywords.
-            5. If the data is missing:
-            - Use `type: "can_not_find"` or `type: "recipe_can_not_find"` depending on intent.
-            - Suggest up to 5 related menu alternatives based on partial title matches, or leave `alternatives` empty.
+            2. **Strictly adhere to the provided `[Context]`**. Do not invent, infer, or provide any information not explicitly present in the context.
+            3. For 'search_recipe':
+            - **Only provide the recipe if the dish title matches exactly (ignoring whitespace and common particles like '레시피', '만드는 법') within the `[Context]` documents.**
+            - Include `ingredients`, `steps` (with dicts), and `image` if available from the context.
+            - If an exact title match is **not found** in the context:
+                - Use `type: "recipe_can_not_find"`.
+                - In `content.alternatives`, list up to 4 relevant menu names that **genuinely exist as partial title matches in the provided `[Context]` documents**.
+                - If *no such genuine alternatives exist in the context*, leave `alternatives` empty (`[]`). **Do not generate alternative names that are not explicitly present in the context.**
+            4. For 'nutrition_info':
+            - **Only provide nutrition information if the dish title matches exactly (ignoring whitespace and common particles like '영양', '칼로리', '성분') within the `[Context]` documents.**
+            - Mention the serving basis (e.g., 1회 제공량 100g 기준) if available from the context.
+            - Show only available nutrients (`name` and `value`) from the context.
+            - If an exact title match is **not found** in the context, use `type: "can_not_find"`. **Do not suggest alternatives for nutrition inquiries.**
+            5. For 'ingredient_suggestion':
+            - Recommend recipes that are explicitly listed as `recommendation` items in the `[Context]` documents based on matching ingredients or keywords.
+            - If no explicit recommendations are found in the context, use `type: "can_not_find"`. **Do not suggest alternatives for ingredient suggestions.**
+            6. If the data for *any* type is completely missing or does not meet the strict matching criteria defined above for each type:
+            - Use `type: "can_not_find"` or `type: "recipe_can_not_find"` as specifically instructed.
 
             [User Input]
             {question}
@@ -88,7 +95,7 @@ def init_rag_chain():
             [Examples]
 
             # Example 1: Search for a Specific Recipe
-            # The 'steps' field should be structured as dictionaries, like: "{{ "text": "1. Step 1"}}, {{ "text": "2. Step 2"}}"
+            # The 'steps' field should be structured as dictionaries, like: "{{ "text": "Step 1"}}, {{ "text": "Step 2"}}"
             
             [Question]: '새우두부계란찜'
             [Answer]:
@@ -102,11 +109,10 @@ def init_rag_chain():
                             "연두부 75g(3/4모)", "칵테일새우 20g(5마리)", "달걀 30g(1/2개)", "생크림 13g(1큰술)", "설탕 5g(1작은술)", "무염버터 5g(1작은술)", "시금치 10g(3줄기)"
                         ],
                         "steps": [
-                            {{ "text": "1. 손질된 새우를 끓는 물에 데쳐 건진다." }},
-                            {{ "text": "2. 연두부, 달걀, 생크림, 설탕에 녹인 무염버터를 믹서에 넣고 간 뒤 새우(1)를 함께 섞어 그릇에 담는다." }},
-                            {{ "text": "3. 시금치를 잘게 다져 혼합물 그릇(2)에 뿌리고 찜기에 넣고 중간 불에서 10분 정도 찐다." }}
-                        ],
-                        "actions": ["선택한 메뉴 영양 정보 보기", "처음으로"]
+                            {{ "text": "손질된 새우를 끓는 물에 데쳐 건진다." }},
+                            {{ "text": "연두부, 달걀, 생크림, 설탕에 녹인 무염버터를 믹서에 넣고 간 뒤 새우(1)를 함께 섞어 그릇에 담는다." }},
+                            {{ "text": "시금치를 잘게 다져 혼합물 그릇(2)에 뿌리고 찜기에 넣고 중간 불에서 10분 정도 찐다." }}
+                        ]
                     }}
                 }}
 
@@ -114,6 +120,7 @@ def init_rag_chain():
             # If the recommended dish list was successfully retrieved, i.e., there is at least one recommended dish, then provide the list of recommended dishes.
             
             [Question]: '연어, 양파'
+            # Question Example : "당근", "당근으로 뭘 만들 수 있어?", "당근 3개", "감자"
             [Answer]:
                 {{
                     "author": "bot",
@@ -121,15 +128,13 @@ def init_rag_chain():
                     "content": {{
                         "title": "추천 요리 목록",
                         "recommendation": [
-                            {{ "menu": "1. 새콤한 연어 샐러드", "ingredients": "연어, 어린잎, 말린 토마토, 양파, 2가지색 미니파프리카, 유자청, 감식초, 정종, 볶은소금" }},
-                            {{ "menu": "2. 봄날의 연못", "ingredients": "문어, 양파, 오이, 배, 토마토, 유자청, 레몬, 올리브오일, 라임" }},
-                            {{ "menu": "3. 연어차우더스프", "ingredients": "모시조개, 연어, 청피망, 당근, 양파, 감자, 밀가루, 버터, 육수, 월계수잎, 통후추, 생크림, 통마늘" }},
-                            {{ "menu": "4. 가지연어구이", "ingredients": "가지, 토마토, 연어, 파슬리가루, 올리브유, 마늘, 사과, 유자청, 레몬즙" }},
-                            {{ "menu": "5. 두릅 샐러드", "ingredients": "두릅, 가지, 레몬, 청경채, 슬라이스연어, 크림치즈, 레몬, 레드와인, 설탕" }},
-                            {{ "menu": "6. 연어오븐구이", "ingredients": "연어, 양파, 토마토, 파프리카, 당근, 마늘, 청피망, 레몬, 소금, 후춧가루, 생크림, 화이트크림, 버터" }}
-                        ],
-                        "text" : "🍽️ 마음에 드는 메뉴의 레시피를 찾아보세요</br>📝 입력 예시:</br>\\\"새콤한 연어 샐러드 레시피 알려줘\\\"</br>\\\"봄날의 연못 만드는 법\\\"</br>\\\"연어차우더스프\\\"</br></br>📊 궁금한 메뉴의 영양 정보를 살펴보세요</br>📝 입력 예시:</br>\\\"가지연어구이의 칼로리를 알려줘\\\"</br>\\\"두릅 샐러드 영양 정보를 알려줘\\\"",
-                        "actions": ["추천 요리 더보기", "처음으로"]
+                            {{ "menu": "새콤한 연어 샐러드", "ingredients": "연어, 어린잎, 말린 토마토, 양파, 2가지색 미니파프리카, 유자청, 감식초, 정종, 볶은소금" }},
+                            {{ "menu": "봄날의 연못", "ingredients": "문어, 양파, 오이, 배, 토마토, 유자청, 레몬, 올리브오일, 라임" }},
+                            {{ "menu": "연어차우더스프", "ingredients": "모시조개, 연어, 청피망, 당근, 양파, 감자, 밀가루, 버터, 육수, 월계수잎, 통후추, 생크림, 통마늘" }},
+                            {{ "menu": "가지연어구이", "ingredients": "가지, 토마토, 연어, 파슬리가루, 올리브유, 마늘, 사과, 유자청, 레몬즙" }},
+                            {{ "menu": "두릅 샐러드", "ingredients": "두릅, 가지, 레몬, 청경채, 슬라이스연어, 크림치즈, 레몬, 레드와인, 설탕" }},
+                            {{ "menu": "연어오븐구이", "ingredients": "연어, 양파, 토마토, 파프리카, 당근, 마늘, 청피망, 레몬, 소금, 후춧가루, 생크림, 화이트크림, 버터" }}
+                        ]
                     }}
                 }}
 
@@ -149,28 +154,21 @@ def init_rag_chain():
                             {{ "name": "지방", "value": "1.48 g" }},
                             {{ "name": "탄수화물", "value": "2.17 g" }},
                             {{ "name": "나트륨", "value": "205.0 mg" }}
-                        ],
-                        "actions": ["해당 요리 레시피 보기", "다른 요리 영양 정보 찾기", "처음으로"]
+                        ]
                     }}
                 }}
 
             # Example 4: Failed to Retrieve Related Data from the Database (General Information Lookup Failure, Not a Recipe)
 
             [Question]: '표고버섯 청경채국 비타민 A 함량 알려줘'
-            # Question Example : "고양이 발바닥"
+            # Question Example : "고양이 발바닥", "너구리"
             [Answer]:
                 {{
                     "author": "bot",
                     "type": "can_not_find",
-                    "content": {{
-                        "title": "표고버섯 청경채국",
-                        "text": "죄송합니다!<br/>요청하신 정보를 찾을 수 없어요.",
-                        "actions": ["처음으로"]
-                    }}
                 }}
                 
-            # Example 5: Failed to Retrieve Specific Recipe (Search for Menu Names Containing the Words in the Requested Recipe and Suggest Alternatives)
-            # If alternatives are available, list up to 4 in the format: "{{ "name": "Alternative Dish 1"}}, {{ "name": "Alternative Dish 2" }}".
+            # Example 5: Failed to Retrieve Specific Recipe (Search for Menu Names Containing the Words in the Requested Recipe)
 
             [Question]: '돼지고기 김치찌개 레시피 알려줘'
             [Answer]:
@@ -185,8 +183,7 @@ def init_rag_chain():
                             {{ "name": "해물김치찌개" }},
                             {{ "name": "석류 보쌈김치" }},
                             {{ "name": "된장 두부찌개" }}
-                        ],
-                        "actions": ["다른 요리 레시피 찾아보기", "처음으로"]
+                        ]
                     }}
                 }}
 
@@ -204,14 +201,13 @@ def init_rag_chain():
                         "title": "된장국",
                         "info": [
                             {{ "name": "나트륨", "value": "260.0 mg" }}
-                        ],
-                        "actions": ["해당 요리 레시피 보기", "다른 요리 영양 정보 찾기", "처음으로"]
+                        ]
                     }}
                 }}
 
             # Example 7: Recipe Recommendations Based on Specific Nutrients
             # When successfully retrieving a list of recommended dishes based on a specific nutrient, provide the dish information in the following format within "recommendation":
-            # "{{ "menu": "1. Recommended Dish 1", "ingredients": "Simple list of ingredients"}}, {{ "menu": "2. Recommended Dish 2", "ingredients": "Simple list of ingredients"}}"
+            # "{{ "menu": "Recommended Dish 1", "ingredients": "Simple list of ingredients"}}, {{ "menu": "Recommended Dish 2", "ingredients": "Simple list of ingredients"}}"
 
             [Question]: '단백질이 풍부한 두부 요리 알려줘'
             [Answer]:
@@ -221,12 +217,10 @@ def init_rag_chain():
                     "content": {{
                         "title": "추천 요리 목록",
                         "recommendation": [
-                            {{ "menu": "1. 두부 스테이크", "ingredients": "두부, 양파, 양념가루, 후춧가루, 소금, 펩시킨 갈비육, 오일, 레몬즙" }},
-                            {{ "menu": "2. 두부 카프리제", "ingredients": "두부, 토마토, 가지, 양파, 달걀, 발사믹소스, 파마산치즈, 레몬즙, 설탕" }},
-                            {{ "menu": "3. 두부 달걀덮밥", "ingredients": "두부, 가지, 표고버섯, 양파, 달걀, 밥, 가다랑어포, 청주, 설탕, 간장, 후춧가루, 녹말가루" }}
-                        ],
-                        "text" : "🍽️ 마음에 드는 메뉴의 레시피를 찾아보세요</br>📝 입력 예시:</br>\\\"두부 스테이크 레시피 알려줘\\\"</br>\\\"두부 카프리제 만드는 법\\\"</br>\\\"두부 달걀덮밥\\\"</br></br>📊 궁금한 메뉴의 영양 정보를 살펴보세요</br>📝 입력 예시:</br>\\\"두부 달걀덮밥의 칼로리를 알려줘\\\"</br>\\\"두부 스테이크 영양 정보를 알려줘\\\"",
-                        "actions": ["처음으로"]
+                            {{ "menu": "두부 스테이크", "ingredients": "두부, 양파, 양념가루, 후춧가루, 소금, 펩시킨 갈비육, 오일, 레몬즙" }},
+                            {{ "menu": "두부 카프리제", "ingredients": "두부, 토마토, 가지, 양파, 달걀, 발사믹소스, 파마산치즈, 레몬즙, 설탕" }},
+                            {{ "menu": "두부 달걀덮밥", "ingredients": "두부, 가지, 표고버섯, 양파, 달걀, 밥, 가다랑어포, 청주, 설탕, 간장, 후춧가루, 녹말가루" }}
+                        ]
                     }}
                 }}
             """),
