@@ -6,9 +6,11 @@ langchain-core==0.3.66
 langchain-pinecone==0.2.8
 langchain-upstage==0.6.0
 pinecone-client==6.0.0
+sentence-transformers==2.7.0
 python-dotenv==1.0.1
 pydantic==2.7.4
 numpy==1.26.4
 rank_bm25==0.2.2
 certifi==2025.6.15
-sentence-transformers==2.7.0
+httpx==0.27.0
+duckduckgo-search==8.0.5
