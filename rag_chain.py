@@ -62,7 +62,8 @@ def init_rag_chain():
         max_tokens=2048   # 충분한 토큰 수 확보
     )
 
-    prompt = prompts.pull("ssafy-ai")
+    prompt = prompts.pull(owner_repo_commit="ssafy-ai", api_key=os.getenv("LANGSMITH_API_KEY"))
+
     parser = JsonOutputParser()
     
     # 체인 구성
