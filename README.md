@@ -17,9 +17,12 @@
 - 📊 **영양 정보 제공**: 요리별 칼로리, 단백질, 지방, 탄수화물, 나트륨 등 상세 영양 정보
 - 🔍 **지능형 검색**: RAG 파이프라인을 통한 정확하고 빠른 답변 생성
 - 💬 **자연스러운 대화**: JSON 형태로 구조화된 친근한 챗봇 응답
+- 🌐 **스마트 Fallback**: 내부 DB에서 찾을 수 없는 정보는 웹 검색으로 자동 보완
+- 📝 **프롬프트 버전 관리**: LangSmith Hub를 통한 프롬프트 체계적 관리
 
 ## 🛠 기술 스택
 
+### Core Backend
 - **Backend**: FastAPI, Python 3.11
 - **AI/ML**: LangChain, Upstage Solar-Pro LLM
 - **Vector DB**: Pinecone
@@ -27,23 +30,45 @@
 - **Retrieval**: Dense Retrieval (MMR)
 - **Evaluation**: RAGAS
 
+### AI/ML 고급 기능
+- **프롬프트 관리**: LangSmith Hub (프롬프트 버전 관리)
+- **Fallback 검색**: DuckDuckGo + Firecrawl (웹 크롤링)
+- **JSON 파싱**: 구조화된 응답 처리
+
+### 배포 & 인프라
+- **컨테이너화**: Docker (멀티스테이지 빌드)
+- **오케스트레이션**: Docker Compose
+- **웹서버**: Nginx (리버스 프록시)
+- **클라우드**: Fly.io, AWS EC2
+- **보안**: Non-root 사용자, 읽기 전용 파일시스템
+
+### 성능 최적화
+- **의존성 최적화**: PyTorch CPU 버전, 최적화된 requirements
+- **빌드 최적화**: 멀티스테이지 Docker 빌드
+- **캐싱**: Docker layer 캐싱, pip wheel 캐싱
+
 ## 📁 프로젝트 구조
 
 ```
-recipe_chatbot_api/
+back_repo/
 ├── main.py              # FastAPI 메인 애플리케이션
 ├── rag_chain.py         # RAG 체인 초기화 및 답변 생성 로직
-├── requirements.txt     # 의존성 목록
-├── docs/
-│   └── 보고서.txt       # RAG 파이프라인 구축 프로세스 보고서
-├── evaluation/
+├── requirements.txt     # 기본 의존성 목록
+├── Dockerfile          # 개발용 Docker 설정
+├── fly.toml            # Fly.io 배포 설정
+├── aws/                # AWS 배포 관련 파일
+│   ├── Dockerfile      # 프로덕션 최적화 Docker 설정
+│   ├── docker-compose.yml # 멀티 컨테이너 오케스트레이션
+│   ├── requirements-optimized.txt # 프로덕션 최적화 의존성
+│   └── README.md       # AWS 배포 가이드
+├── evaluation/         # RAG 성능 평가
 │   ├── __init__.py      # 패키지 초기화 파일
 │   ├── evaluate.py      # RAGAS 평가 스크립트
 │   ├── test_data.csv    # 평가용 테스트 데이터
-│   ├── ragas_score.csv  # 평가 결과
+│   ├── evaluate.log     # 평가 실행 로그
 │   └── requirements.txt # 평가용 의존성
-└── .github/workflows/
-    └── ragas-evaluation.yml # CI/CD 평가 파이프라인
+├── logs/               # 애플리케이션 로그 디렉토리
+└── response_times.log  # API 응답 시간 로그
 ```
 
 ## 🚀 설치 및 실행
@@ -61,8 +86,15 @@ pip install -r requirements.txt
 ### 2. 환경변수 설정
 `.env` 파일을 생성하고 다음 API 키들을 설정하세요:
 ```env
+# 필수 API 키
 UPSTAGE_API_KEY=your_upstage_api_key
 PINECONE_API_KEY=your_pinecone_api_key
+
+# LangSmith 프롬프트 관리 (필수)
+LANGSMITH_API_KEY=your_langsmith_api_key
+
+# Firecrawl 웹 크롤링 (선택사항 - fallback 기능)
+FIRECRAWL_API_KEY=your_firecrawl_api_key
 ```
 
 ### 3. 서버 실행
@@ -72,13 +104,30 @@ PINECONE_API_KEY=your_pinecone_api_key
 uvicorn main:app --reload
 ```
 
-#### 방법 2: Docker 실행
+#### 방법 2: Docker 실행 (개발용)
 ```bash
 # Docker 이미지 빌드
 docker build -t recipe-chatbot .
 
 # 컨테이너 실행
 docker run -p 8000:8000 --env-file .env recipe-chatbot
+```
+
+#### 방법 3: Docker 실행 (프로덕션 최적화)
+```bash
+# AWS 최적화 Dockerfile 사용
+cp ./aws/Dockerfile ./Dockerfile
+cp ./aws/requirements-optimized.txt ./requirements-optimized.txt
+
+# 최적화된 이미지 빌드 (멀티스테이지)
+docker build -t recipe-chatbot-prod .
+
+# 프로덕션 컨테이너 실행
+docker run -p 8000:8000 --env-file .env \
+  --user 1000:1000 \
+  --read-only \
+  --tmpfs /tmp \
+  recipe-chatbot-prod
 ```
 
 서버가 실행되면 http://localhost:8000 에서 API를 사용할 수 있습니다.
@@ -127,7 +176,9 @@ curl -X POST "http://localhost:8000/ask" \
 2. **벡터화**: BGE-m3-ko 모델을 사용한 1024차원 임베딩
 3. **벡터 저장**: Pinecone 벡터 데이터베이스
 4. **검색**: Dense Retrieval (MMR 방식, k=3)
-5. **생성**: Upstage Solar-Pro 모델을 사용한 답변 생성
+5. **프롬프트 관리**: LangSmith Hub에서 프롬프트 pull
+6. **생성**: Upstage Solar-Pro 모델을 사용한 JSON 구조화 답변 생성
+7. **Fallback**: 내부 DB 실패 시 DuckDuckGo + Firecrawl 웹 검색 자동 실행
 
 ## 📊 성능 평가 결과
 
@@ -162,7 +213,7 @@ python -m evaluation.evaluate
 
 ## 🚀 배포
 
-### Fly.io 배포
+### 1. Fly.io 배포
 프로덕션 환경에서는 Fly.io를 통해 배포됩니다:
 
 ```bash
@@ -175,6 +226,63 @@ fly deploy
 ```
 
 배포 설정은 `fly.toml` 파일에서 관리됩니다.
+
+### 2. AWS 배포 (Docker Compose)
+프로덕션급 AWS 환경에서는 Docker Compose를 통해 배포할 수 있습니다:
+
+#### 사전 요구사항
+- Docker와 Docker Compose가 설치된 AWS EC2 인스턴스
+- 충분한 메모리 (최소 4GB 권장)
+- 포트 80, 8000이 열려있어야 함
+
+#### 배포 단계
+
+1. **레포지토리 클론**
+```bash
+# back_repo와 front_repo를 같은 디렉토리에 클론
+git clone [back_repo_url]
+git clone [front_repo_url]
+```
+
+2. **AWS 배포 파일 설정**
+```bash
+# docker-compose.yml 복사
+cp ./back_repo/aws/docker-compose.yml ./docker-compose.yml
+
+# 최적화된 Dockerfile 복사 (덮어쓰기)
+cp ./back_repo/aws/Dockerfile ./back_repo/Dockerfile
+
+# 최적화된 requirements 복사
+cp ./back_repo/aws/requirements-optimized.txt ./back_repo/requirements-optimized.txt
+```
+
+3. **환경변수 설정**
+```bash
+# .env 파일 생성
+echo "UPSTAGE_API_KEY=your_upstage_api_key" > .env
+echo "PINECONE_API_KEY=your_pinecone_api_key" >> .env
+echo "LANGSMITH_API_KEY=your_langsmith_api_key" >> .env
+echo "FIRECRAWL_API_KEY=your_firecrawl_api_key" >> .env
+```
+
+4. **배포 실행**
+```bash
+# Docker Compose로 전체 시스템 배포
+docker-compose up -d
+
+# 로그 확인
+docker-compose logs -f
+
+# 상태 확인
+docker-compose ps
+```
+
+#### AWS 배포 장점
+- **프로덕션 최적화**: 멀티스테이지 Docker 빌드로 이미지 크기 최소화
+- **보안 강화**: non-root 사용자로 컨테이너 실행
+- **의존성 최적화**: CPU 전용 PyTorch 및 최적화된 requirements 사용
+- **헬스체크**: 자동 컨테이너 상태 모니터링
+- **로드밸런싱**: Nginx를 통한 리버스 프록시 및 정적 파일 서빙
 
 ## 🎯 향후 발전 방향
 

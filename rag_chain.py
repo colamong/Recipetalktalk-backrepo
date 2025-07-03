@@ -43,7 +43,7 @@ def init_rag_chain():
     # LLM (Upstage solar-pro)
     llm = ChatUpstage(api_key=os.getenv("UPSTAGE_API_KEY"), model_name="solar-pro")
 
-    prompt = prompts.pull("ssafy-ai")
+    prompt = prompts.pull(owner_repo_commit="ssafy-ai", api_key=os.getenv("LANGSMITH_API_KEY"))
 
     parser = JsonOutputParser()
     
