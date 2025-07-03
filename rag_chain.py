@@ -11,14 +11,23 @@ from dotenv import load_dotenv
 import asyncio
 from langchain_core.output_parsers import JsonOutputParser 
 import httpx
+import logging
+import json
+from typing import List, Dict, Optional
+from duckduckgo_search import DDGS
+
+# 로깅 설정
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 load_dotenv()
 
 def init_rag_chain():
+    """RAG 체인 초기화"""
     
     # SSL 인증서 설정
-    os.environ["SSL_CERT_FILE"] = certifi.where()  # certifi 인증서 사용
-    os.environ.pop("REQUESTS_CA_BUNDLE", None)  # 불필요한 환경 변수 제거
+    os.environ["SSL_CERT_FILE"] = certifi.where()
+    os.environ.pop("REQUESTS_CA_BUNDLE", None)
 
     # 임베딩 모델
     embedding_model = HuggingFaceEmbeddings(
@@ -31,20 +40,29 @@ def init_rag_chain():
     index = pc.Index("recipe-index")
 
     vectorstore = PineconeVectorStore.from_existing_index(
-    index_name="recipe-index",
-    embedding=embedding_model
+        index_name="recipe-index",
+        embedding=embedding_model
     )
 
+    # 검색 파라미터 개선
     dense_retriever = vectorstore.as_retriever(
-    search_type="mmr",
-    search_kwargs={"k": 3}
+        search_type="mmr",
+        search_kwargs={
+            "k": 10,  # 더 많은 결과 검색
+            "fetch_k": 20,  # 초기 검색 결과 수
+            "lambda_mult": 0.8  # 다양성과 관련성의 균형
+        }
     )
 
     # LLM (Upstage solar-pro)
-    llm = ChatUpstage(api_key=os.getenv("UPSTAGE_API_KEY"), model_name="solar-pro")
+    llm = ChatUpstage(
+        api_key=os.getenv("UPSTAGE_API_KEY"), 
+        model_name="solar-pro",
+        temperature=0.3,  # 더 일관된 응답을 위해 온도 낮춤
+        max_tokens=2048   # 충분한 토큰 수 확보
+    )
 
     prompt = prompts.pull("ssafy-ai")
-
     parser = JsonOutputParser()
     
     # 체인 구성
@@ -52,119 +70,88 @@ def init_rag_chain():
     
     return chain, dense_retriever
 
-async def get_answer(chain,dense_retriever, query):
-    print(f"--- 1. 검색기(Retriever)에 들어가는 질문: {query} ---") # 추가
-
-    # 검색기 호출
-    result_docs = dense_retriever.invoke(query)
-
-    print("--- 2. 검색기(Retriever)가 반환한 결과 ---") # 추가
-    print(result_docs) # 추가
-    print("----------------------------------------") # 추가
-
-  # LLM으로 첫 응답 생성
-    if hasattr(chain, "ainvoke"):
-        response = await chain.ainvoke({"context": result_docs, "question": query})
-    else:
-        response = chain.invoke({"context": result_docs, "question": query})
-
-    print("--- 3. LLM이 생성한 KB 응답 ---")
-    print(response)
-    print("-------------------------------")
-
-    # LLM 판단
-    if response.get("type") not in ["can_not_find", "recipe_can_not_find"]:
-        return response
-
-    print("[INFO] LLM이 can_not_find or recipe_can_not_find 반환 → Firecrawl fallback 시작")
-
-    # Firecrawl fallback
-    result_docs = await duckduckgo_firecrawl_fallback(query)
-    if not result_docs:
-        return {
-            "author": "bot",
-            "type": "can_not_find",
-            "content": {
-                "title": "검색 실패",
-                "text": "죄송합니다. KB나 웹에서도 찾을 수 없어요.",
-                "actions": ["처음으로"]
-            }
-        }
-
-    # LLM 재호출
-    if hasattr(chain, "ainvoke"):
-        response = await chain.ainvoke({"context": result_docs, "question": query})
-    else:
-        response = chain.invoke({"context": result_docs, "question": query})
-    print("--- 4. LLM이 생성한 Firecrawl 응답 ---")
-    print(response)
-    print("-------------------------------")
-    return response
-import asyncio
-import httpx
-import logging
-from typing import List, Dict
-from duckduckgo_search import DDGS
-from langchain.schema import Document
-
-logger = logging.getLogger(__name__)
-
-# 환경변수에서 Firecrawl API 키 가져오기
-FIRECRAWL_API_KEY = os.getenv("FIRECRAWL_API_KEY")
-
-class DuckDuckGoFirecrawlFallback:
-    """DuckDuckGo 검색 + Firecrawl 크롤링 조합"""
+class ImprovedDuckDuckGoFirecrawlFallback:
+    """개선된 DuckDuckGo 검색 + Firecrawl 크롤링 조합"""
     
     def __init__(self, firecrawl_api_key: str):
         self.firecrawl_api_key = firecrawl_api_key
+        self.recipe_keywords = [
+            '10000recipe', 'haemukja', 'recipe', '레시피', 'cooking', '요리',
+            'food', 'allrecipes', 'cookpad', 'kurly', 'cj', '만개의레시피',
+            'naver', 'blog', 'tistory'
+        ]
+    
+    def enhance_query(self, query: str) -> str:
+        """쿼리 개선 - 레시피 관련 키워드 추가"""
+        recipe_terms = ["레시피", "만드는법", "요리법", "조리법"]
+        if not any(term in query for term in recipe_terms):
+            return f"{query} 레시피 만드는법"
+        return query
     
     async def duckduckgo_search(self, query: str) -> List[Dict]:
-        """DuckDuckGo로 검색하여 URL 리스트 반환"""
+        """개선된 DuckDuckGo 검색"""
         try:
-            cooking_query = f"{query} 레시피 만드는법 요리"
-            logger.info(f"[INFO] DuckDuckGo 검색: {cooking_query}")
+            enhanced_query = self.enhance_query(query)
+            logger.info(f"[INFO] DuckDuckGo 검색: {enhanced_query}")
             
             with DDGS() as ddgs:
                 results = list(ddgs.text(
-                    cooking_query,
+                    enhanced_query,
                     region='kr-ko',
                     safesearch='moderate',
-                    max_results=8  # 더 많이 검색해서 레시피 사이트 필터링
+                    max_results=12
                 ))
             
             if not results:
                 logger.warning("[WARN] DuckDuckGo 검색 결과 없음")
                 return []
             
-            # 레시피 관련 사이트 우선 필터링
+            # 레시피 사이트 우선순위 정렬
             recipe_sites = []
+            blog_sites = []
             general_sites = []
             
             for result in results:
                 url = result.get('href', '').lower()
-                title = result.get('title', '')
+                title = result.get('title', '').lower()
+                body = result.get('body', '').lower()
                 
-                # 레시피 전문 사이트들 우선 선별
-                if any(site in url for site in [
-                    '10000recipe', 'haemukja', 'recipe', '레시피', 'cooking', '요리',
-                    'food', 'allrecipes', 'cookpad', 'kurly', 'cj'
-                ]):
+                # 레시피 관련 키워드 점수 계산
+                score = 0
+                for keyword in self.recipe_keywords:
+                    if keyword in url:
+                        score += 3
+                    if keyword in title:
+                        score += 2
+                    if keyword in body:
+                        score += 1
+                
+                result['score'] = score
+                
+                if any(site in url for site in ['10000recipe', 'haemukja', 'allrecipes']):
                     recipe_sites.append(result)
+                elif any(site in url for site in ['blog', 'tistory']):
+                    blog_sites.append(result)
                 else:
                     general_sites.append(result)
             
-            # 레시피 사이트 우선, 일반 사이트 보조
-            selected_results = (recipe_sites[:3] + general_sites[:2])[:5]
+            # 점수순 정렬
+            recipe_sites.sort(key=lambda x: x['score'], reverse=True)
+            blog_sites.sort(key=lambda x: x['score'], reverse=True)
+            general_sites.sort(key=lambda x: x['score'], reverse=True)
             
-            logger.info(f"[INFO] 선별된 사이트 수: {len(selected_results)} (레시피 전문: {len(recipe_sites[:3])})")
+            # 우선순위: 레시피 전문 사이트 > 블로그 > 일반 사이트
+            selected_results = (recipe_sites[:3] + blog_sites[:2] + general_sites[:1])[:5]
+            
+            logger.info(f"[INFO] 선별된 사이트 수: {len(selected_results)}")
             return selected_results
             
         except Exception as e:
             logger.error(f"DuckDuckGo 검색 실패: {e}")
             return []
     
-    async def firecrawl_crawl_url_with_retry(self, url: str, max_retries: int = 3) -> str:
-        """Firecrawl로 개별 URL 크롤링 (재시도 로직 포함)"""
+    async def firecrawl_crawl_url_with_retry(self, url: str, max_retries: int = 2) -> str:
+        """개선된 Firecrawl 크롤링"""
         headers = {
             'Authorization': f'Bearer {self.firecrawl_api_key}',
             'Content-Type': 'application/json',
@@ -174,20 +161,20 @@ class DuckDuckGoFirecrawlFallback:
             'url': url,
             'formats': ['markdown'],
             'onlyMainContent': True,
-            'includeTags': ['h1', 'h2', 'h3', 'p', 'li', 'div', 'span'],
-            'excludeTags': ['nav', 'footer', 'header', 'aside', 'script', 'style', 'ads'],
-            'timeout': 15000,
-            'waitFor': 2000  # 페이지 로딩 대기
+            'includeTags': ['h1', 'h2', 'h3', 'h4', 'p', 'li', 'ol', 'ul', 'div', 'span'],
+            'excludeTags': ['nav', 'footer', 'header', 'aside', 'script', 'style', 'ads', 'iframe'],
+            'timeout': 20000,
+            'waitFor': 3000
         }
         
         for attempt in range(max_retries):
             try:
                 if attempt > 0:
-                    delay = 2 ** attempt  # 지수 백오프
-                    logger.info(f"재시도 {attempt+1}/{max_retries} - {delay}초 대기 중...")
+                    delay = min(5, 2 ** attempt)
+                    logger.info(f"재시도 {attempt+1}/{max_retries} - {delay}초 대기...")
                     await asyncio.sleep(delay)
                 
-                async with httpx.AsyncClient(timeout=30.0) as client:
+                async with httpx.AsyncClient(timeout=35.0) as client:
                     response = await client.post(
                         'https://api.firecrawl.dev/v1/crawl',
                         headers=headers,
@@ -195,47 +182,64 @@ class DuckDuckGoFirecrawlFallback:
                     )
                     
                     if response.status_code == 429:
-                        logger.warning(f"Rate limit hit for {url}")
-                        if attempt == max_retries - 1:
-                            return ""
-                        continue
+                        logger.warning(f"Rate limit: {url}")
+                        if attempt < max_retries - 1:
+                            await asyncio.sleep(10)
+                            continue
+                        return ""
                     
                     response.raise_for_status()
                     result = response.json()
                     
                     if 'data' in result and result['data']:
                         content = result['data'][0].get('markdown', '')
-                        if content:
+                        if content and len(content.strip()) > 50:
                             logger.info(f"[SUCCESS] 크롤링 성공: {url} ({len(content)} chars)")
-                            return content
+                            return self.clean_content(content)
                     
                     return ""
                     
-            except httpx.HTTPError as e:
-                logger.warning(f"HTTP 오류 {url} (시도 {attempt+1}): {e}")
-                if attempt == max_retries - 1:
-                    return ""
-                continue
             except Exception as e:
-                logger.error(f"크롤링 오류 {url} (시도 {attempt+1}): {e}")
+                logger.warning(f"크롤링 오류 {url} (시도 {attempt+1}): {e}")
                 if attempt == max_retries - 1:
                     return ""
-                continue
         
         return ""
     
+    def clean_content(self, content: str) -> str:
+        """컨텐츠 정리 및 최적화"""
+        lines = content.split('\n')
+        cleaned_lines = []
+        
+        skip_patterns = ['광고', '구독', '좋아요', '댓글', '공유', '링크']
+        recipe_keywords = ['재료', '만드는법', '조리법', '요리', '레시피', '준비', '과정']
+        
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            
+            # 광고성 내용 제거
+            if any(pattern in line for pattern in skip_patterns):
+                continue
+            
+            # 레시피 관련 내용 우선 보존
+            if any(keyword in line for keyword in recipe_keywords) or len(line) > 10:
+                cleaned_lines.append(line)
+        
+        return '\n'.join(cleaned_lines[:100])  # 최대 100줄로 제한
+    
     async def search_and_crawl(self, query: str) -> str:
-        """DuckDuckGo 검색 + Firecrawl 크롤링 통합 실행"""
-        logger.info(f"[INFO] DuckDuckGo + Firecrawl fallback 시작: {query}")
+        """통합 검색 및 크롤링"""
+        logger.info(f"[INFO] 웹 검색 fallback 시작: {query}")
         
         # 1. DuckDuckGo 검색
         search_results = await self.duckduckgo_search(query)
         if not search_results:
             return ""
         
-        # 2. 검색 결과 스니펫 정리
-        content_parts = ["# 웹 검색 결과\n"]
-        crawl_urls = []
+        # 2. 검색 결과 요약 (웹 검색 출처 명시)
+        content_parts = [f"[웹 검색 결과] '{query}' 관련 정보\n\n이 정보는 웹에서 검색한 최신 정보입니다.\n"]
         
         for i, result in enumerate(search_results, 1):
             title = result.get('title', '')
@@ -244,142 +248,285 @@ class DuckDuckGoFirecrawlFallback:
             
             snippet = f"""
 ## {i}. {title}
-**URL**: {url}
+**출처**: {url}
 **요약**: {body}
 """
             content_parts.append(snippet)
-            crawl_urls.append(url)
         
-        # 3. 상위 2-3개 사이트만 크롤링 (Rate limit 고려)
-        crawl_limit = min(3, len(crawl_urls))
-        logger.info(f"[INFO] {crawl_limit}개 사이트 크롤링 시작...")
+        # 3. 상위 3개 사이트 크롤링
+        content_parts.append("\n## 📝 상세 레시피 정보 (웹에서 수집)\n")
         
-        crawl_tasks = []
-        for url in crawl_urls[:crawl_limit]:
-            crawl_tasks.append(self.firecrawl_crawl_url_with_retry(url, max_retries=2))
-        
-        # 병렬 크롤링 실행 (하지만 Rate limit 고려해서 순차적으로도 가능)
-        try:
-            crawled_contents = await asyncio.gather(*crawl_tasks, return_exceptions=True)
+        for i, result in enumerate(search_results[:3], 1):
+            url = result.get('href', '')
+            logger.info(f"[INFO] 크롤링 시작 {i}/3: {url}")
             
-            # 크롤링 결과 추가
-            content_parts.append("\n# 상세 레시피 내용\n")
-            
-            for i, (url, content) in enumerate(zip(crawl_urls[:crawl_limit], crawled_contents)):
-                if isinstance(content, str) and content.strip():
-                    # 내용 길이 제한 (LLM 컨텍스트 고려)
-                    truncated_content = content[:2500] if len(content) > 2500 else content
-                    content_parts.append(f"""
-## 상세 내용 {i+1}: {url}
+            content = await self.firecrawl_crawl_url_with_retry(url)
+            if content:
+                content_parts.append(f"""
+### 📋 출처 {i}: {result.get('title', 'Unknown')}
+**웹사이트**: {url}
 
-{truncated_content}
+{content}
 
 ---
 """)
-                else:
-                    logger.warning(f"크롤링 실패 또는 빈 내용: {url}")
+            else:
+                logger.warning(f"크롤링 실패: {url}")
             
-        except Exception as e:
-            logger.error(f"병렬 크롤링 중 오류: {e}")
+            # Rate limit 방지를 위한 딜레이
+            if i < 3:
+                await asyncio.sleep(2)
         
-        # 4. 최종 컨텐츠 조합
         final_content = "\n".join(content_parts)
         
-        if len(final_content.strip()) > 100:  # 최소 내용 체크
-            logger.info(f"[SUCCESS] DuckDuckGo + Firecrawl fallback 성공: {len(final_content)} characters")
-            return final_content
+        if len(final_content.strip()) > 20:
+            logger.info(f"[SUCCESS] 웹 검색 성공: {len(final_content)} characters")
+            formatted_content = content
+
+            return [Document(
+                page_content=formatted_content,
+                metadata={
+                    "source": "10000recipe",
+                    "query": query,
+                    "type": "recipe_search",
+                    "search_type": "만개의레시피"
+                }
+            )]
         else:
-            logger.warning("[WARN] DuckDuckGo + Firecrawl fallback에서 충분한 컨텐츠를 찾지 못함")
+            logger.warning("[WARN] 충분한 웹 컨텐츠를 찾지 못함")
             return ""
 
-# 메인 fallback 함수
-async def duckduckgo_firecrawl_fallback(query: str) -> str:
-    """DuckDuckGo + Firecrawl을 사용한 fallback 검색"""
+async def duckduckgo_firecrawl_fallback(query: str) -> Optional[List[Document]]:
+    """웹 검색 fallback 함수"""
     try:
-        if not FIRECRAWL_API_KEY:
+        firecrawl_api_key = os.getenv("FIRECRAWL_API_KEY")
+        if not firecrawl_api_key:
             logger.error("FIRECRAWL_API_KEY가 설정되지 않음")
-            return ""
+            return None
         
-        fallback_client = DuckDuckGoFirecrawlFallback(FIRECRAWL_API_KEY)
-        return await fallback_client.search_and_crawl(query)
+        fallback_client = ImprovedDuckDuckGoFirecrawlFallback(firecrawl_api_key)
+        content = await fallback_client.search_and_crawl(query)
+        
+        if content:
+            return [Document(
+                page_content=f"🌐 웹 검색 출처: 인터넷에서 검색한 최신 정보입니다.\n\n{content}", 
+                metadata={
+                    "source": "web_search_fallback",
+                    "query": query,
+                    "type": "recipe_search",
+                    "search_type": "웹 검색"
+                }
+            )]
+        return None
         
     except Exception as e:
-        logger.error(f"DuckDuckGo + Firecrawl fallback 실패: {e}")
-        return ""
+        logger.error(f"웹 검색 fallback 실패: {e}")
+        return None
+    
+import requests
+from bs4 import BeautifulSoup
 
-# 기존 get_answer 함수 수정
-async def get_answer(chain, dense_retriever, query: str) -> dict:
-    """RAG 체인을 통해 답변 생성 (DuckDuckGo + Firecrawl fallback 포함)"""
+
+def search_10000recipe(query: str, max_results=1) -> list:
+    """
+    만개의레시피 사이트에서 검색 결과 링크를 가져옴
+    """
+    search_url = f"https://www.10000recipe.com/recipe/list.html?q={query}"
+    res = requests.get(search_url)
+    res.raise_for_status()
+    soup = BeautifulSoup(res.text, 'html.parser')
     
-    # 1. 기존 RAG 검색
-    logger.info(f"--- 1. 검색기(Retriever)에 들어가는 질문: {query} ---")
-    
-    result_docs = dense_retriever.get_relevant_documents(query)
-    logger.info("--- 2. 검색기(Retriever)가 반환한 결과 ---")
-    logger.info(result_docs)
-    logger.info("----------------------------------------")
-    
-    # 2. LLM으로 답변 생성
-    if hasattr(chain, "ainvoke"):
-        response = await chain.ainvoke({"context": result_docs, "question": query})
-    else:
-        response = chain.invoke({"context": result_docs, "question": query})
-        
-    logger.info("--- 3. LLM이 생성한 KB 응답 ---")
-    logger.info(response)
-    logger.info("-------------------------------")
-    
-    # 3. JSON 파싱
+    links = []
+    for a in soup.select('.common_sp_link')[:max_results]:
+        href = a.get('href')
+        if href and '/recipe/' in href:
+            links.append(f"https://www.10000recipe.com{href}")
+    return links
+
+
+def crawl_10000recipe(recipe_url: str, query: str) -> str:
+    response = requests.get(recipe_url)
+    response.raise_for_status()
+
+    soup = BeautifulSoup(response.text, 'html.parser')
+
+    # 대표 이미지 추출
+    img_tag = soup.select_one('#main_thumbs')
+    img_url = img_tag['src'] if img_tag else ''
+
+    # 제목
+    title = query.strip()
+
+    # 재료
+    ingredients = [i.get_text(strip=True) for i in soup.select('.ready_ingre3 ul li')]
+
+    # 순서
+    steps = [s.get_text(strip=True) for s in soup.select('.view_step_cont')]
+
+    # 메뉴명 명시적으로 추가
+    content = f"메뉴명: {query}\n# {title}\n\n## 재료\n" + "\n".join(f"- {i}" for i in ingredients)
+    content += "\n\n## 만드는 법\n" + "\n".join(f"{idx+1}. {s}" for idx, s in enumerate(steps))
+
+    return content
+
+
+
+def validate_and_parse_response(response) -> dict:
+    """응답 검증 및 파싱"""
     try:
         if isinstance(response, str):
-            import json
             response_dict = json.loads(response)
-        else:
+        elif isinstance(response, dict):
             response_dict = response
+        else:
+            raise ValueError("Invalid response type")
+        
+        # 필수 필드 검증
+        required_fields = ['author', 'type', 'content']
+        for field in required_fields:
+            if field not in response_dict:
+                raise ValueError(f"Missing required field: {field}")
+        
+        return response_dict
+        
     except Exception as e:
-        logger.error(f"JSON 파싱 실패: {e}")
+        logger.error(f"응답 파싱 실패: {e}")
         return {
             "author": "bot",
-            "type": "can_not_find",
+            "type": "error",
             "content": {
-                "title": "오류 발생",
-                "text": "답변 처리 중 오류가 발생했습니다.",
+                "title": "응답 처리 오류",
+                "text": "죄송합니다. 응답을 처리하는 중 오류가 발생했습니다.",
                 "actions": ["처음으로"]
             }
         }
+
+async def get_answer(chain, dense_retriever, query: str) -> dict:
+    """개선된 RAG 답변 생성 함수"""
     
-    # 4. fallback 조건 체크 및 실행
-    if (response_dict.get('type') in ['can_not_find', 'recipe_can_not_find']):
-        logger.info("[INFO] LLM이 can_not_find 반환 → DuckDuckGo + Firecrawl fallback 시작")
+    logger.info(f"=== 질문 처리 시작: {query} ===")
+    
+    # 1. 기본 벡터 검색
+    try:
+        logger.info("--- 1. 벡터 검색 시작 ---")
+        result_docs = dense_retriever.invoke(query)
+        logger.info(f"검색된 문서 수: {len(result_docs)}")
         
-        # DuckDuckGo + Firecrawl fallback 실행
-        fallback_content = await duckduckgo_firecrawl_fallback(query)
+        if result_docs:
+            for i, doc in enumerate(result_docs):
+                logger.info(f"문서 {i+1}: {doc.page_content[:100]}...")
         
-        if fallback_content:
-            # fallback 컨텐츠로 다시 RAG 실행
-            fallback_docs = [Document(page_content=fallback_content, metadata={"source": "duckduckgo_firecrawl_fallback"})]
+    except Exception as e:
+        logger.error(f"벡터 검색 실패: {e}")
+        result_docs = []
+    
+    # 2. LLM 1차 응답 생성
+    try:
+        logger.info("--- 2. LLM 1차 응답 생성 ---")
+        
+        if hasattr(chain, "ainvoke"):
+            response = await chain.ainvoke({"context": result_docs, "question": query})
+        else:
+            response = chain.invoke({"context": result_docs, "question": query})
+        
+        response_dict = validate_and_parse_response(response)
+        logger.info(f"1차 응답 타입: {response_dict.get('type')}")
+        
+        # 성공적인 응답이면 바로 반환
+        if response_dict.get('type') not in ['can_not_find', 'recipe_can_not_find', 'error']:
+            logger.info("[SUCCESS] 벡터 검색으로 답변 완료")
+            return response_dict
             
-            try:
-                if hasattr(chain, "ainvoke"):
-                    fallback_response = await chain.ainvoke({"context": fallback_docs, "question": query})
-                else:
-                    fallback_response = chain.invoke({"context": fallback_docs, "question": query})
-                    
-                logger.info("--- 4. DuckDuckGo + Firecrawl fallback 후 LLM 응답 ---")
-                logger.info(fallback_response)
-                logger.info("----------------------------------------------")
-                
-                if isinstance(fallback_response, str):
-                    import json
-                    fallback_dict = json.loads(fallback_response)
-                else:
-                    fallback_dict = fallback_response
-                    
-                # fallback 응답이 유효하면 사용
-                if fallback_dict.get('type') not in ['can_not_find', 'recipe_can_not_find']:
-                    return fallback_dict
-                    
-            except Exception as e:
-                logger.error(f"DuckDuckGo + Firecrawl fallback 처리 중 오류: {e}")
+    except Exception as e:
+        logger.error(f"LLM 1차 응답 생성 실패: {e}")
+        response_dict = {"type": "can_not_find"}
     
-    return response_dict
+    # 3. 웹 검색 fallback
+    logger.info("--- 3. 웹 검색 fallback 시작 ---")
+    
+    try:
+        fallback_docs = await recipe_web_fallback(query)
+        
+        if fallback_docs:
+            logger.info("🌐 웹 검색 성공 - LLM 재실행")
+            
+            # 기존 문서와 웹 검색 결과 결합
+            combined_docs = result_docs + fallback_docs
+            
+            if hasattr(chain, "ainvoke"):
+                fallback_response = await chain.ainvoke({
+                    "context": combined_docs, 
+                    "question": query
+                })
+            else:
+                fallback_response = chain.invoke({
+                    "context": combined_docs, 
+                    "question": query
+                })
+            
+            fallback_dict = validate_and_parse_response(fallback_response)
+            logger.info(f"웹 검색 후 응답 타입: {fallback_dict.get('type')}")
+            
+            # 웹 검색 결과로 성공하면 반환 (웹 검색 출처 표시 추가)
+            if fallback_dict.get('type') not in ['can_not_find', 'recipe_can_not_find', 'error']:
+                # 응답에 웹 검색 출처 표시 추가
+                if 'content' in fallback_dict and 'text' in fallback_dict['content']:
+                    original_text = fallback_dict['content']['text']
+                    fallback_dict['content']['text'] = f"🌐 **웹에서 검색한 정보입니다**\n\n{original_text}"
+                
+                logger.info("[SUCCESS] 웹 검색으로 답변 완료")
+                return fallback_dict
+        
+    except Exception as e:
+        logger.error(f"웹 검색 fallback 실패: {e}")
+    
+    # 4. 최종 실패 응답
+    logger.warning("=== 모든 검색 방법 실패 ===")
+    return {
+        "author": "bot",
+        "type": "can_not_find",
+        "content": {
+            "title": "레시피를 찾을 수 없습니다",
+            "text": f"죄송합니다. '{query}'에 대한 레시피를 찾을 수 없습니다. 다른 요리명으로 검색해보시겠어요?",
+            "actions": ["처음으로", "레시피 찾아보기"]
+        }
+    }
+
+async def recipe_web_fallback(query: str) -> Optional[List[Document]]:
+    """
+    만개의레시피 먼저 시도 → 실패 시 DuckDuckGo + Firecrawl
+    포맷은 기존 Firecrawl 포맷에 맞춤
+    """
+    try:
+        logger.info(f"[INFO] 만개의레시피 우선 검색 시작: {query}")
+
+        # 1️⃣ 만개의레시피 사이트 검색
+        recipe_links = search_10000recipe(query)
+        logger.info(f"[INFO] 만개의레시피 검색 결과: {recipe_links}")
+        
+        if recipe_links:
+            content = crawl_10000recipe(recipe_links[0],query)
+            if len(content.strip()) > 50:
+                logger.info("[SUCCESS] 만개의레시피 크롤링 성공")
+
+                # ✅ 포맷팅 없이, 순수 크롤링 내용만 사용
+                formatted_content = content
+
+                return [Document(
+                    page_content=formatted_content,
+                    metadata={
+                        "source": "10000recipe",
+                        "query": query,
+                        "type": "recipe_search",
+                        "search_type": "만개의레시피"
+                    }
+                )]
+
+        # 2️⃣ 실패 시 DuckDuckGo + Firecrawl fallback
+        logger.info("[INFO] 만개의레시피 실패 - DuckDuckGo+Firecrawl fallback 실행")
+        return await duckduckgo_firecrawl_fallback(query)
+
+    except Exception as e:
+        logger.error(f"레시피 fallback 전체 실패: {e}")
+        return None
+
