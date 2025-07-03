@@ -585,7 +585,7 @@ def add_nutrition_action(answer_dict):
             content['actions'] = []
 
         # 영양정보 버튼 추가
-        action_label = f"{title}<br> 영양정보 확인하기" if title else "영양정보 확인하기"
+        action_label = f"{title}\n 영양정보 확인하기" if title else "영양정보 확인하기"
         if action_label not in content['actions']:
             content['actions'].append(action_label)
 
