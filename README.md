@@ -181,6 +181,92 @@ curl -X POST "http://localhost:8000/ask" \
 6. **생성**: Upstage Solar-Pro 모델을 사용한 JSON 구조화 답변 생성
 7. **Fallback**: 내부 DB 실패 시 DuckDuckGo + Firecrawl 웹 검색 자동 실행
 
+## 🌊 시스템 아키텍처 Flow
+
+### 전체 처리 흐름
+```mermaid
+graph TD
+    A[사용자 질문] --> B[FastAPI 서버<br/>main.py]
+    B --> C{RAG 체인 초기화됨?}
+    C -->|No| D[init_rag_chain<br/>rag_chain.py]
+    C -->|Yes| E[기존 RAG 체인 사용]
+    D --> F[BGE-m3-ko 임베딩 모델 로드]
+    F --> G[Pinecone 벡터스토어 연결]
+    G --> H[Upstage Solar-Pro LLM 초기화]
+    H --> I[LangSmith Hub 프롬프트 로드]
+    I --> J[RAG 체인 구성]
+    E --> K[get_answer 함수 호출]
+    J --> K
+    
+    K --> L[1단계: 벡터 검색]
+    L --> M[Dense Retriever<br/>MMR 방식, k=10]
+    M --> N[검색 결과 있음?]
+    N -->|Yes| O[LLM 1차 응답 생성]
+    N -->|No| P[빈 결과로 1차 응답 생성]
+    
+    O --> Q{응답 성공?}
+    P --> Q
+    Q -->|Yes| R[JSON 파싱 및 검증]
+    Q -->|No| S[2단계: 웹 검색 Fallback]
+    
+    S --> T[recipe_web_fallback 호출]
+    T --> U[1. 만개의레시피 우선 검색]
+    U --> V{만개의레시피 결과 있음?}
+    V -->|Yes| W[BeautifulSoup 크롤링]
+    V -->|No| X[2. DuckDuckGo + Firecrawl 검색]
+    
+    W --> Y[크롤링 성공?]
+    X --> Z[DuckDuckGo 검색 실행]
+    Z --> AA[상위 3개 사이트 Firecrawl 크롤링]
+    AA --> Y
+    
+    Y -->|Yes| BB[웹 검색 결과와 기존 결과 결합]
+    Y -->|No| CC[실패 응답 생성]
+    BB --> DD[LLM 2차 응답 생성]
+    DD --> EE[웹 검색 출처 표시 추가]
+    
+    R --> FF[응답 시간 계산]
+    EE --> FF
+    CC --> FF
+    FF --> GG[JSON 응답 반환]
+    GG --> HH[사용자에게 응답 전송]
+```
+
+### 핵심 컴포넌트별 역할
+
+#### 1. main.py (API 서버)
+- FastAPI 기반 REST API 서버
+- CORS 설정 및 요청/응답 처리
+- Lazy-loading으로 RAG 체인 초기화
+- 응답 시간 로깅
+
+#### 2. rag_chain.py (RAG 엔진)
+- **init_rag_chain()**: RAG 체인 초기화
+  - BGE-m3-ko 임베딩 모델 로드
+  - Pinecone 벡터스토어 연결
+  - Upstage Solar-Pro LLM 설정
+  - LangSmith Hub 프롬프트 관리
+  
+- **get_answer()**: 답변 생성 메인 로직
+  - 벡터 검색 → LLM 응답 → 웹 검색 fallback
+  - 3단계 검색 전략으로 답변 품질 보장
+
+#### 3. 웹 검색 Fallback 시스템
+- **recipe_web_fallback()**: 레시피 전용 웹 검색
+  - 만개의레시피 우선 검색
+  - DuckDuckGo + Firecrawl 보조 검색
+  - 레시피 사이트 우선순위 정렬
+
+### 검색 전략 (3단계)
+1. **벡터 검색**: Pinecone DB에서 유사도 기반 검색
+2. **만개의레시피**: 전용 레시피 사이트 크롤링
+3. **웹 검색**: DuckDuckGo + Firecrawl 범용 검색
+
+### 응답 형태
+- JSON 구조화된 응답 (author, type, content)
+- 응답 시간 및 출처 정보 포함
+- 사용자 친화적 액션 버튼 제공
+
 ## 📊 성능 평가 결과
 
 RAGAS 평가 지표를 통한 성능 측정 결과:
