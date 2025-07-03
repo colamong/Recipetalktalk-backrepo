@@ -48,9 +48,10 @@ def init_rag_chain():
     dense_retriever = vectorstore.as_retriever(
         search_type="mmr",
         search_kwargs={
-            "k": 10,  # 더 많은 결과 검색
-            "fetch_k": 20,  # 초기 검색 결과 수
-            "lambda_mult": 0.8  # 다양성과 관련성의 균형
+            "k": 5,  # 더 많은 결과 검색
+            "fetch_k": 10,  # 초기 검색 결과 수
+            "lambda_mult": 0.3,  # 다양성과 관련성의 균형
+            "score_threshold": 0.3  # 점수 임계값 추가
         }
     )
 
@@ -354,18 +355,27 @@ def crawl_10000recipe(recipe_url: str, query: str) -> str:
     # 대표 이미지 추출
     img_tag = soup.select_one('#main_thumbs')
     img_url = img_tag['src'] if img_tag else ''
+    if img_url and img_url.startswith('/'):
+        img_url = 'https://recipe1.ezmember.co.kr' + img_url
 
     # 제목
     title = query.strip()
 
     # 재료
-    ingredients = [i.get_text(strip=True) for i in soup.select('.ready_ingre3 ul li')]
+    ingredients = []
+    for li in soup.select('.ready_ingre3 ul li'):
+        for tag in li.find_all(['a', 'button']):
+            tag.decompose()
+        text = li.get_text(strip=True)
+        if text and '구매' not in text:
+            ingredients.append(text)
 
     # 순서
     steps = [s.get_text(strip=True) for s in soup.select('.view_step_cont')]
 
     # 메뉴명 명시적으로 추가
-    content = f"메뉴명: {query}\n# {title}\n\n## 재료\n" + "\n".join(f"- {i}" for i in ingredients)
+    content = f"메뉴명: {query}\n이미지: {img_url}\n# {title}\n\n## 재료\n"
+    content += "\n".join(f"- {i}" for i in ingredients)
     content += "\n\n## 만드는 법\n" + "\n".join(f"{idx+1}. {s}" for idx, s in enumerate(steps))
 
     return content
@@ -436,6 +446,8 @@ async def get_answer(chain, dense_retriever, query: str) -> dict:
         # 성공적인 응답이면 바로 반환
         if response_dict.get('type') not in ['can_not_find', 'recipe_can_not_find', 'error']:
             logger.info("[SUCCESS] 벡터 검색으로 답변 완료")
+            if 'content' in response_dict and isinstance(response_dict['content'], dict):
+                response_dict['content']['search_type'] = '벡터DB'
             return response_dict
             
     except Exception as e:
@@ -473,7 +485,7 @@ async def get_answer(chain, dense_retriever, query: str) -> dict:
                 # 응답에 웹 검색 출처 표시 추가
                 if 'content' in fallback_dict and 'text' in fallback_dict['content']:
                     original_text = fallback_dict['content']['text']
-                    fallback_dict['content']['text'] = f"🌐 **웹에서 검색한 정보입니다**\n\n{original_text}"
+                    
                 
                 logger.info("[SUCCESS] 웹 검색으로 답변 완료")
                 return fallback_dict
@@ -530,4 +542,56 @@ async def recipe_web_fallback(query: str) -> Optional[List[Document]]:
     except Exception as e:
         logger.error(f"레시피 fallback 전체 실패: {e}")
         return None
+    
+def add_web_search_notice(answer_dict):
+    # 벡터DB 검색이 아닌 경우에만 안내문 추가
+    if answer_dict.get('type') != 'recipe_response':
+        return answer_dict
 
+    content = answer_dict.get('content', {})
+    
+    search_type = content.get('search_type', '')
+    if search_type not in ['벡터DB', 'vector_db']:
+        notice = "🌐 [웹검색] "
+        content['title'] = notice + content.get('title', '')
+
+    # actions가 없으면 새로 생성
+    if 'actions' not in content or not isinstance(content['actions'], list):
+        content['actions'] = []
+
+    # 처음으로 버튼 추가
+    if "처음으로" not in content['actions']:
+        content['actions'].append("처음으로")
+
+    answer_dict['content'] = content
+    return answer_dict
+
+def add_nutrition_action(answer_dict):
+    content = answer_dict.get('content', {})
+    title = content.get('title', '').strip()
+
+    # nutrition_response면 영양정보 버튼은 추가 안 하고 "처음으로"만 추가
+    if answer_dict.get('type') == 'nutrition_response':
+        if 'actions' not in content or not isinstance(content['actions'], list):
+            content['actions'] = []
+        if "처음으로" not in content['actions']:
+            content['actions'].append("처음으로")
+        answer_dict['content'] = content
+        return answer_dict
+
+    search_type = content.get('search_type', '')
+    if search_type in ['벡터DB', 'vector_db']:
+        if 'actions' not in content or not isinstance(content['actions'], list):
+            content['actions'] = []
+
+        # 영양정보 버튼 추가
+        action_label = f"{title}<br> 영양정보 확인하기" if title else "영양정보 확인하기"
+        if action_label not in content['actions']:
+            content['actions'].append(action_label)
+
+        # 처음으로 버튼 추가
+        if "처음으로" not in content['actions']:
+            content['actions'].append("처음으로")
+
+        answer_dict['content'] = content
+    return answer_dict

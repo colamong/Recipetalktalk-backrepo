@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-from rag_chain import init_rag_chain, get_answer
+from rag_chain import init_rag_chain, get_answer, add_web_search_notice, add_nutrition_action
 import json, logging, time
 from typing import Optional
 from fastapi.middleware.cors import CORSMiddleware # CORS 미들웨어 임포트
@@ -72,6 +72,8 @@ async def ask_question(request: QuestionRequest):
         
         # RAG 체인 호출
         response_dict = await get_answer(rag_chain, dense_retriever, request.question)
+        response_dict = add_web_search_notice(response_dict)
+        response_dict = add_nutrition_action(response_dict)
         print('response_dict from chain:', response_dict)
         ## 코드 수정 : JSON 파싱 과정이 더 이상 필요 없음 ##
 
