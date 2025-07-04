@@ -310,6 +310,14 @@ async def duckduckgo_firecrawl_fallback(query: str) -> Optional[List[Document]]:
         content = await fallback_client.search_and_crawl(query)
         
         if content:
+            if isinstance(content, list) and len(content) > 0:
+                doc = content[0]
+                save_recipe_deduplicated(
+                    link=f"firecrawl:{query}",
+                    title=query,
+                    content=doc.page_content
+                )
+
             return [Document(
                 page_content=f"🌐 웹 검색 출처: 인터넷에서 검색한 최신 정보입니다.\n\n{content}", 
                 metadata={
@@ -485,7 +493,6 @@ async def get_answer(chain, dense_retriever, query: str) -> dict:
                 # 응답에 웹 검색 출처 표시 추가
                 if 'content' in fallback_dict and 'text' in fallback_dict['content']:
                     original_text = fallback_dict['content']['text']
-                    
                 
                 logger.info("[SUCCESS] 웹 검색으로 답변 완료")
                 return fallback_dict
@@ -521,6 +528,13 @@ async def recipe_web_fallback(query: str) -> Optional[List[Document]]:
             content = crawl_10000recipe(recipe_links[0],query)
             if len(content.strip()) > 50:
                 logger.info("[SUCCESS] 만개의레시피 크롤링 성공")
+
+                if recipe_links:
+                    save_recipe_deduplicated(
+                        link=recipe_links[0],
+                        title=query,
+                        content=content
+                    )
 
                 # ✅ 포맷팅 없이, 순수 크롤링 내용만 사용
                 formatted_content = content
@@ -595,3 +609,45 @@ def add_nutrition_action(answer_dict):
 
         answer_dict['content'] = content
     return answer_dict
+
+import json
+import os
+
+RECIPE_SAVE_DIR = "recipes"
+META_FILE = os.path.join(RECIPE_SAVE_DIR, "metadata.json")
+
+def load_metadata():
+    if not os.path.exists(META_FILE):
+        return {}
+    with open(META_FILE, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+def save_metadata(metadata):
+    with open(META_FILE, "w", encoding="utf-8") as f:
+        json.dump(metadata, f, ensure_ascii=False, indent=2)
+
+def save_recipe_deduplicated(link: str, title: str, content: str):
+    os.makedirs(RECIPE_SAVE_DIR, exist_ok=True)
+    metadata = load_metadata()
+
+    if link in metadata:
+        # 이미 저장 → 카운트만 +1
+        metadata[link]["count"] += 1
+        save_metadata(metadata)
+        logger.info(f"[INFO] 이미 존재하는 링크 → 카운트 증가: {link}")
+        return
+
+    # 새 레시피 저장
+    safe_title = title.replace(" ", "_")
+    filename = f"{safe_title}.md"
+    filepath = os.path.join(RECIPE_SAVE_DIR, filename)
+
+    with open(filepath, "w", encoding="utf-8") as f:
+        f.write(content)
+
+    metadata[link] = {
+        "filename": filename,
+        "count": 1
+    }
+    save_metadata(metadata)
+    logger.info(f"[INFO] 새 레시피 저장 완료: {filename}")

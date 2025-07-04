@@ -40,3 +40,4 @@ jobs:
           path: |
             evaluation/ragas_score.csv
             evaluation/evaluate.log
+            recipes/
